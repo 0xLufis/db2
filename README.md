@@ -161,6 +161,33 @@ ALTER SESSION SET CURRENT_SCHEMA = dog_manager;
 | trigger | `CREATE TRIGGER` | ORA-01031 |
 | scheduler job | `CREATE JOB` | ORA-27486 insufficient privileges |
 
+### Local Oracle 11gR2 in Docker
+
+[`docker-compose.yml`](docker-compose.yml) starts Oracle XE 11.2.0.2 (`gvenzl/oracle-xe:11-slim`). Data persists in a named volume.
+
+```bash
+docker compose up -d
+```
+
+```bash
+docker compose down        # stop, keep data;  add -v to wipe the database
+```
+
+| Setting | Value |
+|---|---|
+| Host / port | `localhost` / `1521` |
+| SID / service name | `XE` |
+| SYS, SYSTEM password | `sys123` (connect SYS **as SYSDBA**) |
+| JDBC URL | `jdbc:oracle:thin:@localhost:1521:XE` |
+
+```bash
+docker exec -it adatb2-oracle11g sqlplus sys/sys123@//localhost/XE as sysdba
+```
+
+- First start takes about a minute; ready when `docker ps` shows `healthy`.
+- XE limits: 11 GB data, 1 GB RAM, 1 CPU. No PDBs — one plain database.
+- `dbms_lock.sleep` needs `GRANT EXECUTE ON sys.dbms_lock TO <schema>;` as SYS.
+
 Seeing output from `dbms_output.put_line`:
 
 ```sql

@@ -1,0 +1,21 @@
+# Oracle XE 11gR2 for study.  Start: docker compose up -d   Stop: docker compose down
+# Reset to an empty database: docker compose down -v
+services:
+  oracle11g:
+    image: gvenzl/oracle-xe:11-slim
+    container_name: adatb2-oracle11g
+    ports:
+      - "1521:1521"
+    environment:
+      ORACLE_PASSWORD: sys123        # password of SYS and SYSTEM
+    shm_size: 1g
+    volumes:
+      - oradata:/u01/app/oracle/oradata
+    healthcheck:
+      test: ["CMD", "healthcheck.sh"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  oradata:
