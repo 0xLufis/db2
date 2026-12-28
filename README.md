@@ -4,6 +4,8 @@
 >
 > Sections 2.7, 2.8, 3.7, 3.9, 4.4a, 4.6, 4.8 and mock tests D–H are modelled on the pót / pótpót ZH (`ZH_POT/`) and were executed on Oracle 23ai Free; shown outputs are real. Error texts and a few codes differ on 19c/21c (noted inline).
 >
+> **Target version: Oracle 11gR2 (class database).** Post-11g syntax is avoided in solutions or marked `12c+` / `18c+`: no identity columns or sequence `DEFAULT` (use sequence + trigger), no `FETCH FIRST`, no `LISTAGG(DISTINCT)`, `dbms_lock.sleep` instead of `dbms_session.sleep`, identifiers at most 30 characters. No 11g database was available, so the 11g variants were not run on 11g.
+>
 > **Not executed:** the remaining sections, the ZH2/ZH3 próba solutions and mock tests A–C. If something fails there, check [Debugging compile errors](#debug).
 
 ---
@@ -678,11 +680,12 @@ FROM   ugynok u
 GROUP BY u.id, u.ugynok_nev
 ORDER BY u.id;
 
--- @tag:listagg-distinct  plain vs DISTINCT (19c+)
-SELECT LISTAGG(statusz, ',')          WITHIN GROUP (ORDER BY statusz) AS mind
-      ,LISTAGG(DISTINCT statusz, ',') WITHIN GROUP (ORDER BY statusz) AS egyedi
-FROM   megbizas
-WHERE  ugynok_id = 200;
+-- @tag:listagg-distinct  duplicates: LISTAGG keeps them; 11g fix = DISTINCT in an inline view
+SELECT (SELECT LISTAGG(statusz, ',') WITHIN GROUP (ORDER BY statusz)
+        FROM   megbizas WHERE ugynok_id = 200)                                  AS mind
+      ,(SELECT LISTAGG(statusz, ',') WITHIN GROUP (ORDER BY statusz)
+        FROM  (SELECT DISTINCT statusz FROM megbizas WHERE ugynok_id = 200))    AS egyedi
+FROM   dual;
 ```
 
 ```text
@@ -699,8 +702,8 @@ MIND                   EGYEDI
 AKTIV,AKTIV,TERVEZETT  AKTIV,TERVEZETT
 ```
 
-- Before 19c: `LISTAGG(x, ',')` over `(SELECT DISTINCT grp, x FROM …)`.
-- Result over 4000 bytes: ORA-01489. 12.2+: `LISTAGG(x, ', ' ON OVERFLOW TRUNCATE '...' WITH COUNT) WITHIN GROUP (ORDER BY x)` cuts it and appends the number of omitted values.
+- `LISTAGG(DISTINCT x, ',')` exists only from 19c; `LISTAGG` itself needs 11gR2.
+- Result over 4000 bytes: ORA-01489 (`ON OVERFLOW TRUNCATE` exists only from 12.2).
 - Order of accented letters follows `NLS_SORT`; for Hungarian order: `ORDER BY NLSSORT(x, 'NLS_SORT=HUNGARIAN')`.
 
 ### Logical evaluation order
@@ -716,7 +719,7 @@ AKTIV,AKTIV,TERVEZETT  AKTIV,TERVEZETT
  ORDER BY  (8)                6  SELECT list          expressions, aliases created
  FETCH     (9)                7  DISTINCT             remove duplicates
                               8  ORDER BY             sort; aliases and analytics visible
-                              9  FETCH FIRST n        cut
+                              9  FETCH FIRST n (12c+) cut
 ```
 
 | Not allowed / surprising | Reason | Fix |
@@ -739,15 +742,16 @@ ORDER BY brutto DESC;
 
 Handy functions: `NVL(x, default)`, `COALESCE(a, b, c)`, `DECODE(x, 1,'a', 2,'b', 'else')`, `CASE WHEN … THEN … ELSE … END`, `UPPER/LOWER/INITCAP`, `SUBSTR(s, pos, len)`, `INSTR`, `LENGTH`, `TRIM`, `LPAD`, `REPLACE`, `ROUND/TRUNC/MOD`, `GREATEST/LEAST`, string concat `||`.
 
-Top-N: `FETCH FIRST 3 ROWS ONLY` (12c+; `WITH TIES` keeps rows equal to the last one) or `WHERE ROWNUM <= 3` around an ordered subquery. In a descending sort NULLs come first by default: add `NULLS LAST`.
+Top-N on 11g: `WHERE ROWNUM <= 3` around an ordered subquery (`ROWNUM` is assigned before `ORDER BY`, so the subquery is required), or `ROW_NUMBER()` / `RANK()` in an inline view. `FETCH FIRST 3 ROWS ONLY` is 12c+ only. In a descending sort NULLs come first by default: add `NULLS LAST`.
 
 ```sql
 -- @tag:top-n
-SELECT id, iranyar FROM megbizas ORDER BY iranyar DESC NULLS LAST, id FETCH FIRST 3 ROWS ONLY;
-
 SELECT id, iranyar
 FROM  (SELECT id, iranyar FROM megbizas ORDER BY iranyar DESC NULLS LAST, id)
 WHERE  ROWNUM <= 3;
+
+-- 12c+ only:
+-- SELECT id, iranyar FROM megbizas ORDER BY iranyar DESC NULLS LAST, id FETCH FIRST 3 ROWS ONLY;
 ```
 
 [↑ back to top](#toc)
@@ -1291,7 +1295,7 @@ Varga Kristóf   1      2
 - `DISTINCT` runs after the analytic: `SELECT DISTINCT g, SUM(x) OVER (PARTITION BY g)` works (like `GROUP BY`), but with `ROW_NUMBER()` every row is unique and nothing is removed.
 - `COUNT(DISTINCT x) OVER (PARTITION BY g)` is valid; with `ORDER BY` in the same `OVER` it raises ORA-30487.
 - `RANGE n PRECEDING` needs exactly one numeric or date ORDER BY column.
-- Named windows, `SUM(x) OVER w … WINDOW w AS (PARTITION BY g)`, and `GROUPS` / `EXCLUDE` frames exist only from 21c; on 19c repeat the `OVER` clause.
+- Named windows, `SUM(x) OVER w … WINDOW w AS (PARTITION BY g)`, and `GROUPS` / `EXCLUDE` frames exist only from 21c; on 11g repeat the `OVER` clause.
 
 [↑ back to top](#toc)
 
@@ -1579,7 +1583,7 @@ BEGIN
   ar_emeles(p_bolt_termek_id => 10001, p_uj_ar => v_ar);         -- named
 END;
 /
-EXEC some_procedure_without_out_params(1);     -- SQL*Plus shorthand
+EXEC some_proc_without_out_params(1);     -- SQL*Plus shorthand
 ```
 
 Parameter modes: `IN` (read-only, default), `OUT` (write), `IN OUT` (both). A procedure without parameters is declared and called **without** parentheses.
@@ -2390,10 +2394,10 @@ BEGIN
 END;
 /
 
--- @tag:auto-id  (B) sequence as column DEFAULT — Oracle 12c+, no trigger privilege needed
+-- @tag:auto-id  (B) sequence as column DEFAULT — 12c+ ONLY, fails on 11g (ORA-00984); use (A) in class
 ALTER TABLE brigad MODIFY (brigad_id DEFAULT brigad_seq.NEXTVAL);
 
--- @tag:auto-id  (C) identity column — 12c+, only when you CREATE the table/column
+-- @tag:auto-id  (C) identity column — 12c+ ONLY, not on 11g
 CREATE TABLE pelda (
   id  NUMBER GENERATED BY DEFAULT ON NULL AS IDENTITY (START WITH 1) PRIMARY KEY,
   nev VARCHAR2(50)
@@ -3677,9 +3681,9 @@ BEGIN dbms_scheduler.drop_job('JOB_PROJEKT_ELLENORZES'); END;
 | Package | For | Grant needed |
 |---|---|---|
 | `DBMS_OUTPUT` | console text | – |
-| `DBMS_SESSION` / `DBMS_LOCK` | `sleep` | – / `GRANT EXECUTE ON sys.dbms_lock` |
+| `DBMS_LOCK` (18c+: `DBMS_SESSION`) | `sleep` | `GRANT EXECUTE ON sys.dbms_lock` (none for `DBMS_SESSION`) |
 | `DBMS_UTILITY` | error stack, backtrace, timing | – |
-| `UTL_CALL_STACK` | name of the running subprogram | – |
+| `UTL_CALL_STACK` (12c+, **not on 11g**) | name of the running subprogram | – |
 | `DBMS_SQL` | dynamic SQL with binds by name → [4.6](#zh3-dynamic-sql) | – |
 | `DBMS_ASSERT` | identifier validation → [4.6](#zh3-dynamic-sql) | – |
 | `DBMS_SCHEDULER` | jobs → [4.7](#zh3-jobs) | `CREATE JOB` |
@@ -3722,8 +3726,8 @@ The buffer is displayed only **after** the whole call has finished: a procedure 
 ```sql
 -- @tag:sleep
 BEGIN
-  dbms_session.sleep(1);                               -- 18c+, no grant; seconds, fractions allowed
-  dbms_lock.sleep(0.5);                                -- older versions, needs the grant below
+  dbms_lock.sleep(1);                                  -- 11g: the only option; needs the grant below
+  -- dbms_session.sleep(1);                            -- 18c+ only, no grant
 END;
 /
 -- as SYS:  GRANT EXECUTE ON sys.dbms_lock TO jegyiroda;   (direct grant, not via role)
@@ -3751,7 +3755,7 @@ Two worksheets in SQL Developer share one session by default: open the second wi
 DECLARE
   v_start PLS_INTEGER := dbms_utility.get_time;
 BEGIN
-  dbms_session.sleep(1);
+  dbms_lock.sleep(1);
   dbms_output.put_line(ROUND((dbms_utility.get_time - v_start) / 100) || ' s');
 END;
 /
@@ -3765,8 +3769,8 @@ END;
 |---|---|
 | `$$PLSQL_UNIT` | `PKG_NEV_DEMO`: only the package; standalone procedure → its name; anonymous block → NULL |
 | `$$PLSQL_LINE` | source line of the directive |
-| `utl_call_stack.subprogram(1)` | current subprogram as a name array (12c+); `(2)` = its caller |
-| own constant | simplest, works everywhere |
+| `utl_call_stack.subprogram(1)` | 12c+ only, **does not compile on 11g**: current subprogram as a name array; `(2)` = its caller |
+| own constant | simplest, works everywhere — **use this on 11g** |
 
 ```sql
 -- @tag:unit-name @tag:utl-call-stack
@@ -3784,7 +3788,7 @@ CREATE OR REPLACE PACKAGE BODY pkg_nev_demo AS
     WHEN OTHERS THEN
       dbms_output.put_line('unit:       ' || $$PLSQL_UNIT || ', sor: ' || $$PLSQL_LINE);
       dbms_output.put_line('konstans:   ' || c_eljaras);
-      dbms_output.put_line('call stack: '
+      dbms_output.put_line('call stack: '               -- 12c+ only: delete these two lines on 11g
         || utl_call_stack.concatenate_subprogram(utl_call_stack.subprogram(1)));
       dbms_output.put_line(c_eljaras || '(p_id=' || p_id || '): ' || SQLERRM);
   END prc_teszt;
@@ -4404,7 +4408,7 @@ SELECT MIN(brigad_id), MAX(brigad_id) FROM brigad;                     -- 13500,
 SELECT MIN(projekt_id), MAX(projekt_id) FROM projekt;                  -- 150000, 150004
 ```
 
-Trigger-free alternative (no extra grant): `ALTER TABLE brigad MODIFY (brigad_id DEFAULT brigad_seq.NEXTVAL);` for each table.
+12c+ only (not on the class 11g): trigger-free `ALTER TABLE brigad MODIFY (brigad_id DEFAULT brigad_seq.NEXTVAL);`.
 
 **Task 2 — error package**
 
@@ -5115,22 +5119,32 @@ COMMIT;
 <summary><b>Task 1 (auto IDs) and tasks 2–4 (ZH1 part)</b></summary>
 
 ```sql
--- @tag:mock-b  solution 1 — sequence as column DEFAULT (12c+, needs no CREATE TRIGGER)
+-- @tag:mock-b  solution 1 — sequence + BEFORE INSERT trigger
+-- as SYS first:  GRANT CREATE TRIGGER TO autoszerviz_zh;
 CREATE SEQUENCE ugyfel_seq   START WITH 500   INCREMENT BY 1 NOCACHE;
 CREATE SEQUENCE auto_seq     START WITH 2000  INCREMENT BY 1 NOCACHE;
 CREATE SEQUENCE munkalap_seq START WITH 70000 INCREMENT BY 1 NOCACHE;
 
-ALTER TABLE ugyfel   MODIFY (ugyfel_id   DEFAULT ugyfel_seq.NEXTVAL);
-ALTER TABLE auto     MODIFY (auto_id     DEFAULT auto_seq.NEXTVAL);
-ALTER TABLE munkalap MODIFY (munkalap_id DEFAULT munkalap_seq.NEXTVAL);
+CREATE OR REPLACE TRIGGER ugyfel_bi_trg
+  BEFORE INSERT ON ugyfel FOR EACH ROW
+BEGIN
+  IF :new.ugyfel_id IS NULL THEN :new.ugyfel_id := ugyfel_seq.NEXTVAL; END IF;
+END;
+/
+CREATE OR REPLACE TRIGGER auto_bi_trg
+  BEFORE INSERT ON auto FOR EACH ROW
+BEGIN
+  IF :new.auto_id IS NULL THEN :new.auto_id := auto_seq.NEXTVAL; END IF;
+END;
+/
+CREATE OR REPLACE TRIGGER munkalap_bi_trg
+  BEFORE INSERT ON munkalap FOR EACH ROW
+BEGIN
+  IF :new.munkalap_id IS NULL THEN :new.munkalap_id := munkalap_seq.NEXTVAL; END IF;
+END;
+/
 
--- equivalent trigger version (needs GRANT CREATE TRIGGER TO autoszerviz_zh as SYS):
--- CREATE OR REPLACE TRIGGER ugyfel_bi_trg
---   BEFORE INSERT ON ugyfel FOR EACH ROW
--- BEGIN
---   IF :new.ugyfel_id IS NULL THEN :new.ugyfel_id := ugyfel_seq.NEXTVAL; END IF;
--- END;
--- /
+-- 12c+ only, no trigger: ALTER TABLE ugyfel MODIFY (ugyfel_id DEFAULT ugyfel_seq.NEXTVAL);
 
 -- run the insert script, then check:
 SELECT MIN(ugyfel_id), MIN(auto_id) FROM ugyfel, auto;       -- 500, 2000
@@ -6104,6 +6118,7 @@ END;
 CREATE USER rendelo IDENTIFIED BY "rendeloJelszo" DEFAULT TABLESPACE users QUOTA UNLIMITED ON users;
 GRANT CREATE SESSION, CREATE TABLE, CREATE VIEW, CREATE SEQUENCE,
       CREATE PROCEDURE, CREATE TRIGGER, CREATE TYPE TO rendelo;
+GRANT EXECUTE ON sys.dbms_lock TO rendelo;          -- dbms_lock.sleep
 ```
 
 - `DROP USER` fails with ORA-01940 while `RENDELO` is still connected: disconnect that session before re-running.
@@ -6160,9 +6175,24 @@ CREATE SEQUENCE paciens_seq START WITH 3100 INCREMENT BY 1 NOCACHE;
 CREATE SEQUENCE orvos_seq   START WITH 40   INCREMENT BY 1 NOCACHE;
 CREATE SEQUENCE idopont_seq START WITH 900  INCREMENT BY 1 NOCACHE;
 
-ALTER TABLE paciens MODIFY (paciens_id DEFAULT paciens_seq.NEXTVAL);
-ALTER TABLE orvos   MODIFY (orvos_id   DEFAULT orvos_seq.NEXTVAL);
-ALTER TABLE idopont MODIFY (idopont_id DEFAULT idopont_seq.NEXTVAL);
+CREATE OR REPLACE TRIGGER paciens_bi_trg
+  BEFORE INSERT ON paciens FOR EACH ROW
+BEGIN
+  IF :new.paciens_id IS NULL THEN :new.paciens_id := paciens_seq.NEXTVAL; END IF;
+END;
+/
+CREATE OR REPLACE TRIGGER orvos_bi_trg
+  BEFORE INSERT ON orvos FOR EACH ROW
+BEGIN
+  IF :new.orvos_id IS NULL THEN :new.orvos_id := orvos_seq.NEXTVAL; END IF;
+END;
+/
+CREATE OR REPLACE TRIGGER idopont_bi_trg
+  BEFORE INSERT ON idopont FOR EACH ROW
+BEGIN
+  IF :new.idopont_id IS NULL THEN :new.idopont_id := idopont_seq.NEXTVAL; END IF;
+END;
+/
 ```
 
 ```sql
@@ -6626,9 +6656,9 @@ SELECT statusz, parameterek FROM hivas_naplo ORDER BY idopont;
 
 ```sql
 -- @tag:mock-d  test 7 — NOWAIT with two sessions
--- session A: books and keeps the transaction open (before 18c: dbms_lock.sleep, needs EXECUTE on dbms_lock)
+-- session A: books and keeps the transaction open
 EXEC pkg_idopont.uj_idopont(3104, 45, DATE '2027-03-02')
-EXEC dbms_session.sleep(15)
+EXEC dbms_lock.sleep(15)
 ROLLBACK;
 
 -- session B: started while A is sleeping
@@ -6901,7 +6931,7 @@ Outputs are from a real run (`SET SERVEROUTPUT ON`); trimmed: DDL feedback, echo
 <summary><b>Tasks 1–3 (schema, tables, auto IDs)</b></summary>
 
 ```sql
--- @tag:mock-e  solution 1 — run as SYS in the PDB
+-- @tag:mock-e  solution 1 — run as SYS
 DECLARE
   e_bejelentkezve EXCEPTION;
   PRAGMA EXCEPTION_INIT(e_bejelentkezve, -1940);   -- cannot drop a user that is currently connected
@@ -6928,7 +6958,7 @@ BEGIN
       WHEN e_bejelentkezve THEN                    -- killed session not cleaned up yet: retry
         v_proba := v_proba + 1;
         IF v_proba >= 10 THEN RAISE; END IF;
-        dbms_session.sleep(1);                     -- before 18c: dbms_lock.sleep(1)
+        dbms_lock.sleep(1);                        -- needs EXECUTE on dbms_lock (18c+: dbms_session.sleep)
     END;
   END LOOP;
 END;
@@ -6937,6 +6967,7 @@ END;
 CREATE USER webshop IDENTIFIED BY "webshopJelszo" DEFAULT TABLESPACE users QUOTA UNLIMITED ON users;
 GRANT CREATE SESSION, CREATE TABLE, CREATE VIEW, CREATE SEQUENCE,
       CREATE PROCEDURE, CREATE TRIGGER, CREATE TYPE TO webshop;
+GRANT EXECUTE ON sys.dbms_lock TO webshop;          -- dbms_lock.sleep
 ```
 
 - Catch only the expected error codes. `WHEN OTHERS THEN NULL` around the DROP hides ORA-01940, and the script then fails at `CREATE USER` with ORA-01920.
@@ -6990,14 +7021,29 @@ ALTER TABLE rendeles ADD CONSTRAINT rendeles_mennyiseg_ck CHECK (mennyiseg > 0);
 ALTER TABLE rendeles ADD CONSTRAINT rendeles_statusz_ck
   CHECK (statusz IN ('UJ', 'FIZETVE', 'KISZALLITVA', 'TOROLT'));
 
--- @tag:mock-e  solution 3 — sequence as column DEFAULT (12c+)
+-- @tag:mock-e  solution 3 — sequence + BEFORE INSERT trigger
 CREATE SEQUENCE vevo_seq     START WITH 3000  INCREMENT BY 1  NOCACHE;
 CREATE SEQUENCE termek_seq   START WITH 500   INCREMENT BY 1  NOCACHE;
 CREATE SEQUENCE rendeles_seq START WITH 70000 INCREMENT BY 10 NOCACHE;
 
-ALTER TABLE vevo     MODIFY (vevo_id     DEFAULT vevo_seq.NEXTVAL);
-ALTER TABLE termek   MODIFY (termek_id   DEFAULT termek_seq.NEXTVAL);
-ALTER TABLE rendeles MODIFY (rendeles_id DEFAULT rendeles_seq.NEXTVAL);
+CREATE OR REPLACE TRIGGER vevo_bi_trg
+  BEFORE INSERT ON vevo FOR EACH ROW
+BEGIN
+  IF :new.vevo_id IS NULL THEN :new.vevo_id := vevo_seq.NEXTVAL; END IF;
+END;
+/
+CREATE OR REPLACE TRIGGER termek_bi_trg
+  BEFORE INSERT ON termek FOR EACH ROW
+BEGIN
+  IF :new.termek_id IS NULL THEN :new.termek_id := termek_seq.NEXTVAL; END IF;
+END;
+/
+CREATE OR REPLACE TRIGGER rendeles_bi_trg
+  BEFORE INSERT ON rendeles FOR EACH ROW
+BEGIN
+  IF :new.rendeles_id IS NULL THEN :new.rendeles_id := rendeles_seq.NEXTVAL; END IF;
+END;
+/
 ```
 
 Run `insert.sql` now, then check:
@@ -7162,7 +7208,7 @@ COMMIT;
 
 - Difference: 70010 (large + `UJ`) and 70050 (large + `KISZALLITVA`) match two conditions. `ALL` stores them twice, `FIRST` only in `rendeles_nagy`. With `FIRST` the order of the `WHEN` branches matters, with `ALL` it does not.
 - 70000, 70030 and 70040 (49981, just below the limit) match nothing and are skipped silently; an `ELSE INTO …` branch would catch them.
-- CTAS copies columns, types and explicit NOT NULLs, but not PK/FK/UK/CHECK or the sequence DEFAULT. Repeating the INSERT duplicates rows.
+- CTAS copies columns, types and explicit NOT NULLs, but not PK/FK/UK/CHECK or triggers (so the copies get no auto id). Repeating the INSERT duplicates rows.
 
 </details>
 
@@ -7329,7 +7375,7 @@ CREATE OR REPLACE PACKAGE BODY pkg_rendeles IS
         raise_application_error(-20702, 'Nem létező termék');
     END;
 
-    dbms_session.sleep(5);                               -- before 18c: dbms_lock.sleep(5), needs a grant
+    dbms_lock.sleep(5);                                  -- needs EXECUTE on dbms_lock (18c+: dbms_session.sleep)
 
     IF v_termek.keszlet < p_mennyiseg THEN
       raise_application_error(-20703, 'Nincs elég készlet, elérhető: ' || v_termek.keszlet);
@@ -7808,6 +7854,7 @@ END;
 CREATE USER edzoterem IDENTIFIED BY "edzoteremJelszo" DEFAULT TABLESPACE users QUOTA UNLIMITED ON users;
 GRANT CREATE SESSION, CREATE TABLE, CREATE VIEW, CREATE SEQUENCE,
       CREATE PROCEDURE, CREATE TRIGGER, CREATE TYPE TO edzoterem;
+GRANT EXECUTE ON sys.dbms_lock TO edzoterem;          -- dbms_lock.sleep
 ```
 
 ```sql
@@ -8587,6 +8634,7 @@ CREATE USER autokolcsonzo IDENTIFIED BY "kolcsonzoJelszo"
 
 GRANT CREATE SESSION, CREATE TABLE, CREATE VIEW, CREATE SEQUENCE,
       CREATE PROCEDURE, CREATE TRIGGER, CREATE TYPE TO autokolcsonzo;
+GRANT EXECUTE ON sys.dbms_lock TO autokolcsonzo;          -- dbms_lock.sleep
 ```
 
 - `WHEN OTHERS THEN NULL` would hide ORA-01940 (user is connected). With the named exception the script stops there visibly: `ORA-01940: cannot drop a user who is currently connected`. Disconnect the schema's sessions, then re-run.
@@ -8645,9 +8693,24 @@ CREATE SEQUENCE ugyfel_seq START WITH 3000  INCREMENT BY 1  NOCACHE;
 CREATE SEQUENCE jarmu_seq  START WITH 500   INCREMENT BY 10 NOCACHE;
 CREATE SEQUENCE berles_seq START WITH 90000 INCREMENT BY 1  NOCACHE;
 
-ALTER TABLE ugyfel MODIFY (ugyfel_id DEFAULT ugyfel_seq.NEXTVAL);
-ALTER TABLE jarmu  MODIFY (jarmu_id  DEFAULT jarmu_seq.NEXTVAL);
-ALTER TABLE berles MODIFY (berles_id DEFAULT berles_seq.NEXTVAL);
+CREATE OR REPLACE TRIGGER ugyfel_bi_trg
+  BEFORE INSERT ON ugyfel FOR EACH ROW
+BEGIN
+  IF :new.ugyfel_id IS NULL THEN :new.ugyfel_id := ugyfel_seq.NEXTVAL; END IF;
+END;
+/
+CREATE OR REPLACE TRIGGER jarmu_bi_trg
+  BEFORE INSERT ON jarmu FOR EACH ROW
+BEGIN
+  IF :new.jarmu_id IS NULL THEN :new.jarmu_id := jarmu_seq.NEXTVAL; END IF;
+END;
+/
+CREATE OR REPLACE TRIGGER berles_bi_trg
+  BEFORE INSERT ON berles FOR EACH ROW
+BEGIN
+  IF :new.berles_id IS NULL THEN :new.berles_id := berles_seq.NEXTVAL; END IF;
+END;
+/
 
 -- run insert.sql, then test:
 SELECT 'ugyfel' AS tabla, MIN(ugyfel_id) AS min_id, MAX(ugyfel_id) AS max_id, COUNT(*) AS db FROM ugyfel
@@ -8727,7 +8790,7 @@ ALTER TABLE berles_archiv ADD CONSTRAINT berles_archiv_berles_id_pk PRIMARY KEY 
 CREATE SEQUENCE berles_statusz_naplo_seq START WITH 1 INCREMENT BY 1 NOCACHE;
 
 CREATE TABLE berles_statusz_naplo (
-  naplo_id      NUMBER        DEFAULT berles_statusz_naplo_seq.NEXTVAL NOT NULL,
+  naplo_id      NUMBER        NOT NULL,
   berles_id     NUMBER        NOT NULL,
   regi_statusz  VARCHAR2(10)  NOT NULL,
   uj_statusz    VARCHAR2(10)  NOT NULL,
@@ -8735,15 +8798,15 @@ CREATE TABLE berles_statusz_naplo (
   modositva     DATE          DEFAULT SYSDATE NOT NULL
 );
 
-ALTER TABLE berles_statusz_naplo ADD CONSTRAINT berles_statusz_naplo_naplo_id_pk PRIMARY KEY (naplo_id);
+ALTER TABLE berles_statusz_naplo ADD CONSTRAINT berles_stat_naplo_id_pk PRIMARY KEY (naplo_id);
 
 CREATE OR REPLACE TRIGGER berles_statusz_trg
   AFTER UPDATE OF statusz ON berles
   FOR EACH ROW
   WHEN (old.statusz <> new.statusz)          -- no colon in the WHEN clause
 BEGIN
-  INSERT INTO berles_statusz_naplo (berles_id, regi_statusz, uj_statusz)
-  VALUES (:old.berles_id, :old.statusz, :new.statusz);
+  INSERT INTO berles_statusz_naplo (naplo_id, berles_id, regi_statusz, uj_statusz)
+  VALUES (berles_statusz_naplo_seq.NEXTVAL, :old.berles_id, :old.statusz, :new.statusz);
 END;
 /
 
@@ -9155,13 +9218,13 @@ ALTER TABLE jarmu DROP CONSTRAINT teszt_ck;
 --   berles 90008: AKTIV, ugyfel 3003: +36700000000
 ```
 
-Lock timeout, two concurrent sessions (`dbms_session.sleep` is 18c+; older: `dbms_lock.sleep` with an EXECUTE grant):
+Lock timeout, two concurrent sessions (`dbms_lock.sleep` needs the EXECUTE grant from task 1):
 
 ```sql
 -- @tag:mock-g  test 7 — lock timeout
 -- session 1: holds the lock for 10 seconds
 UPDATE jarmu SET allapot = allapot WHERE jarmu_id = 510;
-EXEC dbms_session.sleep(10)
+EXEC dbms_lock.sleep(10)
 ROLLBACK;
 
 -- session 2, started while session 1 is sleeping
@@ -9462,7 +9525,7 @@ Outputs are from SQL*Plus with `SET SERVEROUTPUT ON`.
 <summary><b>Tasks 1–3 (schema, tables, auto ids)</b></summary>
 
 ```sql
--- @tag:mock-h  solution 1   (as SYS, in the PDB)
+-- @tag:mock-h  solution 1   (as SYS)
 DECLARE
   e_nincs_user EXCEPTION;
   PRAGMA EXCEPTION_INIT(e_nincs_user, -1918);
@@ -9476,6 +9539,7 @@ CREATE USER futarszolgalat IDENTIFIED BY "futarJelszo"
   DEFAULT TABLESPACE users QUOTA UNLIMITED ON users;
 GRANT CREATE SESSION, CREATE TABLE, CREATE VIEW, CREATE SEQUENCE,
       CREATE PROCEDURE, CREATE TRIGGER, CREATE TYPE TO futarszolgalat;
+GRANT EXECUTE ON sys.dbms_lock TO futarszolgalat;          -- dbms_lock.sleep
 
 -- @tag:mock-h  solution 2   (from here on connected as FUTARSZOLGALAT)
 CREATE TABLE futar (
@@ -9523,9 +9587,24 @@ ALTER TABLE csomag  ADD CONSTRAINT csomag_kezbesites_datum_ck
 CREATE SEQUENCE futar_seq   START WITH 300   INCREMENT BY 10 NOCACHE;
 CREATE SEQUENCE cimzett_seq START WITH 4000  INCREMENT BY 1  NOCACHE;
 CREATE SEQUENCE csomag_seq  START WITH 50000 INCREMENT BY 1  NOCACHE;
-ALTER TABLE futar   MODIFY (futar_id   DEFAULT futar_seq.NEXTVAL);
-ALTER TABLE cimzett MODIFY (cimzett_id DEFAULT cimzett_seq.NEXTVAL);
-ALTER TABLE csomag  MODIFY (csomag_id  DEFAULT csomag_seq.NEXTVAL);
+CREATE OR REPLACE TRIGGER futar_bi_trg
+  BEFORE INSERT ON futar FOR EACH ROW
+BEGIN
+  IF :new.futar_id IS NULL THEN :new.futar_id := futar_seq.NEXTVAL; END IF;
+END;
+/
+CREATE OR REPLACE TRIGGER cimzett_bi_trg
+  BEFORE INSERT ON cimzett FOR EACH ROW
+BEGIN
+  IF :new.cimzett_id IS NULL THEN :new.cimzett_id := cimzett_seq.NEXTVAL; END IF;
+END;
+/
+CREATE OR REPLACE TRIGGER csomag_bi_trg
+  BEFORE INSERT ON csomag FOR EACH ROW
+BEGIN
+  IF :new.csomag_id IS NULL THEN :new.csomag_id := csomag_seq.NEXTVAL; END IF;
+END;
+/
 
 -- run insert.sql, then check:
 SELECT 'futar' AS tabla, MIN(futar_id) AS min_id, MAX(futar_id) AS max_id, COUNT(*) AS db FROM futar
@@ -9813,7 +9892,7 @@ CREATE OR REPLACE PACKAGE BODY pkg_csomag IS
       WHEN NO_DATA_FOUND THEN
         raise_application_error(-20202, 'Nem létező futár');
     END;
-    dbms_session.sleep(5);                              -- before 18c: dbms_lock.sleep (needs a grant)
+    dbms_lock.sleep(5);                                 -- needs EXECUTE on dbms_lock (18c+: dbms_session.sleep)
     IF v_csomag.statusz <> 'UJ' THEN
       raise_application_error(-20203, 'A csomag már ki van osztva, státusza: ' || v_csomag.statusz);
     END IF;
