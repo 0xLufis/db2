@@ -1,16 +1,35 @@
-# Oracle XE 11gR2 for study.  Start: docker compose up -d   Stop: docker compose down
-# Reset to an empty database: docker compose down -v
+# Oracle XE 11gR2 for study. Container name, ports and passwords are the same in both variants.
+#
+#   A) own image (course instructions): docker/build-11g-image.sh <installer.zip>
+#                                       docker compose up -d
+#   B) prebuilt image, no installer:    docker compose --profile prebuilt up -d oracle11g-prebuilt
+#
+#   stop: docker compose --profile prebuilt down        wipe the data too: add -v
+x-common: &common
+  container_name: adatb2-oracle11g
+  shm_size: 1g
+  ports:
+    - "1521:1521"     # SQL*Net
+    - "8080:8080"     # APEX / XML DB web console
+  restart: unless-stopped
+
 services:
-  oracle11g:
-    image: gvenzl/oracle-xe:11-slim
-    container_name: adatb2-oracle11g
-    ports:
-      - "1521:1521"
+  oracle11g:                              # A) built from Oracle's official Dockerfile
+    <<: *common
+    image: oracle-db:11g-xe
     environment:
-      ORACLE_PASSWORD: sys123        # password of SYS and SYSTEM
-    shm_size: 1g
+      ORACLE_PWD: "12345678"              # SYS, SYSTEM
     volumes:
-      - oradata:/u01/app/oracle/oradata
+      - oradata_a:/u01/app/oracle/oradata
+
+  oracle11g-prebuilt:                     # B) community image, same 11.2.0.2 XE
+    <<: *common
+    profiles: ["prebuilt"]
+    image: gvenzl/oracle-xe:11-slim
+    environment:
+      ORACLE_PASSWORD: "12345678"         # SYS, SYSTEM
+    volumes:
+      - oradata_b:/u01/app/oracle/oradata
     healthcheck:
       test: ["CMD", "healthcheck.sh"]
       interval: 10s
@@ -18,4 +37,5 @@ services:
       retries: 30
 
 volumes:
-  oradata:
+  oradata_a:
+  oradata_b:
