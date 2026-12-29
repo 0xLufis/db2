@@ -169,52 +169,43 @@ ALTER SESSION SET CURRENT_SCHEMA = dog_manager;
 
 ### Local Oracle 11gR2 in Docker
 
-[`docker-compose.yml`](docker-compose.yml) runs Oracle XE 11.2.0.2 as container `adatb2-oracle11g`. Two interchangeable variants; connection settings are identical.
-
-**A) Own image (course instructions).** Built with Oracle's official [`buildContainerImage.sh`](https://github.com/oracle/docker-images/tree/6a8129a1540baa292da85fb0cc94f9d402ffb53b/OracleDatabase/SingleInstance). Oracle removed the 11.2.0.2 build files from the `main` branch in October 2026, so [`docker/build-11g-image.sh`](docker/build-11g-image.sh) checks out the last commit that has them.
-
-1. Download `oracle-xe-11.2.0-1.0.x86_64.rpm.zip` (Oracle Database 11g Release 2 Express Edition for Linux x64) from Oracle; an Oracle account is required. MD5: `dd7881a55569d890241f11cd0eeb7d48`.
-2. Build the image `oracle-db:11g-xe` (runs `./buildContainerImage.sh -v 11.2.0.2 -t oracle-db:11g-xe -x`; Linux, macOS or WSL/Git Bash):
-
-```bash
-docker/build-11g-image.sh path/to/oracle-xe-11.2.0-1.0.x86_64.rpm.zip
-```
-
-3. Start it:
+[`docker-compose.yml`](docker-compose.yml) runs Oracle XE 11.2.0.2 from [`oracleinanutshell/oracle-xe-11g`](https://hub.docker.com/r/oracleinanutshell/oracle-xe-11g) as container `adatb2-oracle11g`. Run from the repo folder; the container then shows up in Docker Desktop under the project `db2`, where it can be started and stopped.
 
 ```bash
 docker compose up -d
 ```
 
-**B) Prebuilt image (no installer, no build).** Same XE 11.2.0.2 from `gvenzl/oracle-xe:11-slim`:
-
 ```bash
-docker compose --profile prebuilt up -d oracle11g-prebuilt
-```
-
-Stop either variant (add `-v` to wipe the database):
-
-```bash
-docker compose --profile prebuilt down
+docker compose down
 ```
 
 | Setting | Value |
 |---|---|
 | Host / port | `localhost` / `1521` |
 | SID / service name | `XE` |
-| SYS, SYSTEM password | `12345678` (connect SYS **as SYSDBA**) |
+| SYS, SYSTEM password | `oracle` (fixed by the image; connect SYS **as SYSDBA**) |
 | JDBC URL | `jdbc:oracle:thin:@localhost:1521:XE` |
-| Web console (APEX) | `http://localhost:8080/apex` |
+| Web console (APEX) | `http://localhost:8080/apex` — workspace `INTERNAL`, user `ADMIN`, password `oracle` |
 
 ```bash
-docker exec -it adatb2-oracle11g sqlplus sys/12345678@//localhost/XE as sysdba
+docker exec -it -e ORACLE_HOME=/u01/app/oracle/product/11.2.0/xe adatb2-oracle11g /u01/app/oracle/product/11.2.0/xe/bin/sqlplus sys/oracle@//localhost:1521/XE as sysdba
 ```
 
-- Only one variant can run at a time (same container name and ports); each has its own data volume.
-- First start creates the database: about 1 minute for B, several minutes for A. `docker logs -f adatb2-oracle11g` shows progress; A prints `DATABASE IS READY TO USE!`.
-- Equivalent `docker run` for A: `docker run -d --name adatb2-oracle11g --shm-size=1g -p 1521:1521 -p 8080:8080 -e ORACLE_PWD=12345678 oracle-db:11g-xe`.
+- Ready when `docker ps` (or Docker Desktop) shows `healthy`, about 15-30 seconds.
+- Data persists in two named volumes (data files and redo logs; both are required). `docker compose down -v` wipes the database.
+- The image is amd64 only: on Apple Silicon enable Rosetta emulation in Docker Desktop; it runs slowly there.
 - XE limits: 11 GB data, 1 GB RAM, 1 CPU. No PDBs — one plain database.
 - `dbms_lock.sleep` needs `GRANT EXECUTE ON sys.dbms_lock TO <schema>;` as SYS.
+
+**Alternative — own image (course instructions).** Built with Oracle's official [`buildContainerImage.sh`](https://github.com/oracle/docker-images/tree/6a8129a1540baa292da85fb0cc94f9d402ffb53b/OracleDatabase/SingleInstance). Oracle removed the 11.2.0.2 build files from the `main` branch in October 2026, so [`docker/build-11g-image.sh`](docker/build-11g-image.sh) checks out the last commit that has them. Needs `oracle-xe-11.2.0-1.0.x86_64.rpm.zip` from Oracle (account required, MD5 `dd7881a55569d890241f11cd0eeb7d48`). SYS/SYSTEM password here is `12345678`. Stop the default container first (same name and ports).
+
+```bash
+docker/build-11g-image.sh path/to/oracle-xe-11.2.0-1.0.x86_64.rpm.zip
+```
+
+```bash
+docker compose --profile own-image up -d oracle11g-own
+```
 
 Seeing output from `dbms_output.put_line`:
 

@@ -28,4 +28,4 @@ cp "$INSTALLER" "$DOCKERFILES/11.2.0.2/"
 cd "$DOCKERFILES"
 ./buildContainerImage.sh -v 11.2.0.2 -t "$IMAGE" -x      # verifies the installer's MD5 itself
 
-echo "Built $IMAGE. Start it with: docker compose up -d"
+echo "Built $IMAGE. Start it with: docker compose --profile own-image up -d oracle11g-own"
