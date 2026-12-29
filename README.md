@@ -4,7 +4,7 @@
 >
 > Sections 2.7, 2.8, 3.7, 3.9, 4.4a, 4.6, 4.8 and mock tests D–H are modelled on the pót / pótpót ZH (`ZH_POT/`) and were executed on Oracle 23ai Free; shown outputs are real. Error texts and a few codes differ on 19c/21c (noted inline).
 >
-> **Target version: Oracle 11gR2 (class database).** Post-11g syntax is avoided in solutions or marked `12c+` / `18c+`: no identity columns or sequence `DEFAULT` (use sequence + trigger), no `FETCH FIRST`, no `LISTAGG(DISTINCT)`, `dbms_lock.sleep` instead of `dbms_session.sleep`, identifiers at most 30 characters. No 11g database was available, so the 11g variants were not run on 11g.
+> **Target version: Oracle 11gR2 (class database).** Post-11g syntax is avoided in solutions or marked `12c+` / `18c+`: no identity columns or sequence `DEFAULT` (use sequence + trigger), no `FETCH FIRST`, no `LISTAGG(DISTINCT)`, `dbms_lock.sleep` instead of `dbms_session.sleep`, identifiers at most 30 characters. Mock tests I–K and the alternate task bank (`mocks/`) were executed on Oracle XE 11.2.0.2. The 11g rewrites inside mock tests B and D–H (id triggers, `dbms_lock.sleep`) were not re-run on 11g.
 >
 > **Not executed:** the remaining sections, the ZH2/ZH3 próba solutions and mock tests A–C. If something fails there, check [Debugging compile errors](#debug).
 
@@ -61,6 +61,11 @@
   - [15. Mock test F — Edzőterem](#mock-f) · [solutions](#mock-f-solutions)
   - [16. Mock test G — Autókölcsönző](#mock-g) · [solutions](#mock-g-solutions)
   - [17. Mock test H — Futárszolgálat](#mock-h) · [solutions](#mock-h-solutions)
+- **More mock tests and alternate tasks (separate files, validated on Oracle 11gR2)**
+  - [18. Mock test I — Nyelviskola](mocks/mock_i_nyelviskola.md) (+ alternates 4B, 8B)
+  - [19. Mock test J — Étterem](mocks/mock_j_etterem.md) (+ alternates 4B, 8B)
+  - [20. Mock test K — Légitársaság](mocks/mock_k_legitarsasag.md) (+ alternates 4B, 8B)
+  - [21. Alternate task bank](mocks/alternate_task_bank.md) — 27 single-task variants on the real exam schemas: 8 views, 4 set-based DML, 4 cursor procedures, 8 dynamic SQL, 3 package/trigger
 
 ---
 
@@ -86,6 +91,7 @@ Every code snippet starts with a comment tag of the form `-- @tag:name`. Press *
 | `@tag:pattern-swallow` `@tag:pattern-reraise` `@tag:pattern-translate` `@tag:pattern-cleanup` `@tag:backtrace` | exception templates | [4.4a](#zh3-exc-deep) |
 | `@tag:dbms-sql` `@tag:optional-filter` `@tag:to-refcursor` `@tag:whitelist` `@tag:dbms-assert` | named binds, optional filters | [4.6](#zh3-dynamic-sql) |
 | `@tag:sleep` `@tag:lock-table` `@tag:trigger-guard` `@tag:unit-name` `@tag:dbms-output` | DBMS_* helpers | [4.8](#zh3-dbms) |
+| `@tag:mock-i` `@tag:mock-j` `@tag:mock-k` `@tag:alt-view` `@tag:alt-dml` `@tag:alt-cursor` `@tag:alt-dynsql` `@tag:alt-package` | more mock tests, alternate task bank | [`mocks/`](mocks/) |
 | `@tag:exam-potzh6` … `@tag:exam-potpotzh8` | worked solutions of real exam tasks | 2.8, 3.7, 4.6, 4.8 |
 | `@tag:dictionary` | `user_*` views | [2.9](#zh1-dictionary) |
 | `@tag:block` `@tag:rowtype` | anonymous block, variables | [3.1](#zh2-block) |
@@ -161,6 +167,46 @@ ALTER SESSION SET CURRENT_SCHEMA = dog_manager;
 | trigger | `CREATE TRIGGER` | ORA-01031 |
 | scheduler job | `CREATE JOB` | ORA-27486 insufficient privileges |
 
+### Local Oracle 11gR2 in Docker
+
+[`docker-compose.yml`](docker-compose.yml) runs Oracle XE 11.2.0.2 from [`oracleinanutshell/oracle-xe-11g`](https://hub.docker.com/r/oracleinanutshell/oracle-xe-11g) as container `adatb2-oracle11g`. Run from the repo folder; the container then shows up in Docker Desktop under the project `db2`, where it can be started and stopped.
+
+```bash
+docker compose up -d
+```
+
+```bash
+docker compose down
+```
+
+| Setting | Value |
+|---|---|
+| Host / port | `localhost` / `1521` |
+| SID / service name | `XE` |
+| SYS, SYSTEM password | `oracle` (fixed by the image; connect SYS **as SYSDBA**) |
+| JDBC URL | `jdbc:oracle:thin:@localhost:1521:XE` |
+| Web console (APEX) | `http://localhost:8080/apex` — workspace `INTERNAL`, user `ADMIN`, password `oracle` |
+
+```bash
+docker exec -it -e ORACLE_HOME=/u01/app/oracle/product/11.2.0/xe adatb2-oracle11g /u01/app/oracle/product/11.2.0/xe/bin/sqlplus sys/oracle@//localhost:1521/XE as sysdba
+```
+
+- Ready when `docker ps` (or Docker Desktop) shows `healthy`, about 15-30 seconds.
+- Data persists in two named volumes (data files and redo logs; both are required). `docker compose down -v` wipes the database.
+- The image is amd64 only: on Apple Silicon enable Rosetta emulation in Docker Desktop; it runs slowly there.
+- XE limits: 11 GB data, 1 GB RAM, 1 CPU. No PDBs — one plain database.
+- `dbms_lock.sleep` needs `GRANT EXECUTE ON sys.dbms_lock TO <schema>;` as SYS.
+
+**Alternative — own image (course instructions).** Built with Oracle's official [`buildContainerImage.sh`](https://github.com/oracle/docker-images/tree/6a8129a1540baa292da85fb0cc94f9d402ffb53b/OracleDatabase/SingleInstance). Oracle removed the 11.2.0.2 build files from the `main` branch in October 2026, so [`docker/build-11g-image.sh`](docker/build-11g-image.sh) checks out the last commit that has them. Needs `oracle-xe-11.2.0-1.0.x86_64.rpm.zip` from Oracle (account required, MD5 `dd7881a55569d890241f11cd0eeb7d48`). SYS/SYSTEM password here is `12345678`. Stop the default container first (same name and ports).
+
+```bash
+docker/build-11g-image.sh path/to/oracle-xe-11.2.0-1.0.x86_64.rpm.zip
+```
+
+```bash
+docker compose --profile own-image up -d oracle11g-own
+```
+
 Seeing output from `dbms_output.put_line`:
 
 ```sql
@@ -168,6 +214,8 @@ Seeing output from `dbms_output.put_line`:
 SET SERVEROUTPUT ON;          -- SQL*Plus / SQL Developer / SQLcl
 -- PL/SQL Developer: use a Test Window or the "Output" tab of the SQL window
 ```
+
+**SQL\*Plus trap:** a comment after the `;` on the same line (`GRANT … TO x;  -- why`) stops the `;` from ending the statement — it fails with ORA-00911 or is silently merged into the next one. SQL Developer and PL/SQL Developer accept it. Snippets in this guide use such trailing comments for brevity; in a script run with SQL\*Plus put the comment on its own line. Inside PL/SQL blocks trailing comments are always fine.
 
 Script-file basics: `PROMPT text` prints a message; a lone `/` on its own line **executes** the preceding PL/SQL block or `CREATE … TYPE/FUNCTION/PROCEDURE/PACKAGE/TRIGGER`. Forgetting `/` between two PL/SQL units is the #1 script error.
 
@@ -6118,7 +6166,8 @@ END;
 CREATE USER rendelo IDENTIFIED BY "rendeloJelszo" DEFAULT TABLESPACE users QUOTA UNLIMITED ON users;
 GRANT CREATE SESSION, CREATE TABLE, CREATE VIEW, CREATE SEQUENCE,
       CREATE PROCEDURE, CREATE TRIGGER, CREATE TYPE TO rendelo;
-GRANT EXECUTE ON sys.dbms_lock TO rendelo;          -- dbms_lock.sleep
+-- needed for dbms_lock.sleep
+GRANT EXECUTE ON sys.dbms_lock TO rendelo;
 ```
 
 - `DROP USER` fails with ORA-01940 while `RENDELO` is still connected: disconnect that session before re-running.
@@ -6175,19 +6224,19 @@ CREATE SEQUENCE paciens_seq START WITH 3100 INCREMENT BY 1 NOCACHE;
 CREATE SEQUENCE orvos_seq   START WITH 40   INCREMENT BY 1 NOCACHE;
 CREATE SEQUENCE idopont_seq START WITH 900  INCREMENT BY 1 NOCACHE;
 
-CREATE OR REPLACE TRIGGER paciens_bi_trg
+CREATE OR REPLACE TRIGGER paciens_id_trg
   BEFORE INSERT ON paciens FOR EACH ROW
 BEGIN
   IF :new.paciens_id IS NULL THEN :new.paciens_id := paciens_seq.NEXTVAL; END IF;
 END;
 /
-CREATE OR REPLACE TRIGGER orvos_bi_trg
+CREATE OR REPLACE TRIGGER orvos_id_trg
   BEFORE INSERT ON orvos FOR EACH ROW
 BEGIN
   IF :new.orvos_id IS NULL THEN :new.orvos_id := orvos_seq.NEXTVAL; END IF;
 END;
 /
-CREATE OR REPLACE TRIGGER idopont_bi_trg
+CREATE OR REPLACE TRIGGER idopont_id_trg
   BEFORE INSERT ON idopont FOR EACH ROW
 BEGIN
   IF :new.idopont_id IS NULL THEN :new.idopont_id := idopont_seq.NEXTVAL; END IF;
@@ -6967,7 +7016,8 @@ END;
 CREATE USER webshop IDENTIFIED BY "webshopJelszo" DEFAULT TABLESPACE users QUOTA UNLIMITED ON users;
 GRANT CREATE SESSION, CREATE TABLE, CREATE VIEW, CREATE SEQUENCE,
       CREATE PROCEDURE, CREATE TRIGGER, CREATE TYPE TO webshop;
-GRANT EXECUTE ON sys.dbms_lock TO webshop;          -- dbms_lock.sleep
+-- needed for dbms_lock.sleep
+GRANT EXECUTE ON sys.dbms_lock TO webshop;
 ```
 
 - Catch only the expected error codes. `WHEN OTHERS THEN NULL` around the DROP hides ORA-01940, and the script then fails at `CREATE USER` with ORA-01920.
@@ -7854,7 +7904,8 @@ END;
 CREATE USER edzoterem IDENTIFIED BY "edzoteremJelszo" DEFAULT TABLESPACE users QUOTA UNLIMITED ON users;
 GRANT CREATE SESSION, CREATE TABLE, CREATE VIEW, CREATE SEQUENCE,
       CREATE PROCEDURE, CREATE TRIGGER, CREATE TYPE TO edzoterem;
-GRANT EXECUTE ON sys.dbms_lock TO edzoterem;          -- dbms_lock.sleep
+-- needed for dbms_lock.sleep
+GRANT EXECUTE ON sys.dbms_lock TO edzoterem;
 ```
 
 ```sql
@@ -8634,7 +8685,8 @@ CREATE USER autokolcsonzo IDENTIFIED BY "kolcsonzoJelszo"
 
 GRANT CREATE SESSION, CREATE TABLE, CREATE VIEW, CREATE SEQUENCE,
       CREATE PROCEDURE, CREATE TRIGGER, CREATE TYPE TO autokolcsonzo;
-GRANT EXECUTE ON sys.dbms_lock TO autokolcsonzo;          -- dbms_lock.sleep
+-- needed for dbms_lock.sleep
+GRANT EXECUTE ON sys.dbms_lock TO autokolcsonzo;
 ```
 
 - `WHEN OTHERS THEN NULL` would hide ORA-01940 (user is connected). With the named exception the script stops there visibly: `ORA-01940: cannot drop a user who is currently connected`. Disconnect the schema's sessions, then re-run.
@@ -9539,7 +9591,8 @@ CREATE USER futarszolgalat IDENTIFIED BY "futarJelszo"
   DEFAULT TABLESPACE users QUOTA UNLIMITED ON users;
 GRANT CREATE SESSION, CREATE TABLE, CREATE VIEW, CREATE SEQUENCE,
       CREATE PROCEDURE, CREATE TRIGGER, CREATE TYPE TO futarszolgalat;
-GRANT EXECUTE ON sys.dbms_lock TO futarszolgalat;          -- dbms_lock.sleep
+-- needed for dbms_lock.sleep
+GRANT EXECUTE ON sys.dbms_lock TO futarszolgalat;
 
 -- @tag:mock-h  solution 2   (from here on connected as FUTARSZOLGALAT)
 CREATE TABLE futar (

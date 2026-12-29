@@ -1,0 +1,45 @@
+# Oracle XE 11gR2 for study.
+#
+#   start:  docker compose up -d          (appears in Docker Desktop under "db2" / adatb2-oracle11g)
+#   stop:   docker compose down           wipe the data too: docker compose down -v
+#
+# Optional, course instructions (own image built from Oracle's files, needs the XE installer):
+#   docker/build-11g-image.sh <installer.zip>     (SYS/SYSTEM password: 12345678)
+#   docker compose --profile own-image up -d oracle11g-own
+x-common: &common
+  container_name: adatb2-oracle11g
+  shm_size: 1g
+  ports:
+    - "1521:1521"     # SQL*Net
+    - "8080:8080"     # APEX web console
+  restart: unless-stopped
+
+services:
+  oracle11g:                              # prebuilt image, SYS/SYSTEM password is fixed: oracle
+    <<: *common
+    image: oracleinanutshell/oracle-xe-11g:latest
+    environment:
+      ORACLE_ALLOW_REMOTE: "true"
+      # ORACLE_DISABLE_ASYNCH_IO: "true"  # optional: try it if disk I/O is slow; restarts the DB on every start
+    volumes:                              # both are needed: data files and redo logs live in different folders
+      - oradata:/u01/app/oracle/oradata
+      - orafra:/u01/app/oracle/fast_recovery_area
+    healthcheck:                          # connects through the listener, like a client does
+      test: ["CMD-SHELL", "echo 'select 42 from dual;' | ORACLE_HOME=/u01/app/oracle/product/11.2.0/xe /u01/app/oracle/product/11.2.0/xe/bin/sqlplus -s -L system/oracle@//localhost:1521/XE | grep -q 42"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+
+  oracle11g-own:                          # image built by docker/build-11g-image.sh
+    <<: *common
+    profiles: ["own-image"]
+    image: oracle-db:11g-xe
+    environment:
+      ORACLE_PWD: "12345678"              # SYS, SYSTEM
+    volumes:
+      - oradata_own:/u01/app/oracle/oradata
+
+volumes:
+  oradata:
+  orafra:
+  oradata_own:
