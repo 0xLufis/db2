@@ -77,6 +77,7 @@ Every code snippet starts with a comment tag of the form `-- @tag:name`. Press *
 | Tag | What it finds | Section |
 |---|---|---|
 | `@tag:grant` | user creation, privileges | [1](#setup) |
+| `@tag:drop-user` | drop the schema if it exists | [1](#setup) |
 | `@tag:create-table` | table definitions | [2.1](#zh1-create-table) |
 | `@tag:pk` `@tag:fk` `@tag:uk` `@tag:ck` | constraints | [2.2](#zh1-constraints) |
 | `@tag:alter` | add / rename / modify / drop column | [2.3](#zh1-alter) |
@@ -140,6 +141,18 @@ Every code snippet starts with a comment tag of the form `-- @tag:name`. Press *
 The init scripts are run as **SYS** and create a schema user. The granted privileges are often *incomplete on purpose* — "ha szükséges, adj megfelelő jogot a sémának" means: find the missing grant and add it.
 
 ```sql
+-- @tag:drop-user  (run as SYS / a DBA user)
+-- re-runnable setup for study / dev: drop the schema with everything in it if it already exists
+DECLARE
+  v_count NUMBER;
+BEGIN
+  SELECT COUNT(*) INTO v_count FROM dba_users t WHERE t.username = 'DOG_MANAGER';  -- upper case!
+  IF v_count != 0 THEN
+    EXECUTE IMMEDIATE 'DROP USER dog_manager CASCADE';   -- ORA-01940 if the user is still connected
+  END IF;
+END;
+/
+
 -- @tag:grant  (run as SYS / a DBA user)
 CREATE USER dog_manager
   IDENTIFIED BY "12345678"
@@ -355,18 +368,6 @@ DROP TABLE person;                       -- goes to the recycle bin
 DROP TABLE person PURGE;                 -- gone for good
 DROP TABLE person CASCADE CONSTRAINTS;   -- also drops FKs pointing here
 TRUNCATE TABLE vacc;                     -- empties the table, DDL (no rollback!)
-
--- @tag:drop-if-exists
--- 11g has no DROP TABLE IF EXISTS (only from 23ai): swallow ORA-00942, re-raise everything else
-BEGIN
-  EXECUTE IMMEDIATE 'DROP TABLE person CASCADE CONSTRAINTS PURGE';
-EXCEPTION
-  WHEN OTHERS THEN
-    IF SQLCODE != -942 THEN              -- ORA-00942: table or view does not exist
-      RAISE;
-    END IF;
-END;
-/
 
 -- @tag:comment
 COMMENT ON TABLE  vacc_type              IS 'Oltások típusai';
