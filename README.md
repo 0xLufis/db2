@@ -356,6 +356,18 @@ DROP TABLE person PURGE;                 -- gone for good
 DROP TABLE person CASCADE CONSTRAINTS;   -- also drops FKs pointing here
 TRUNCATE TABLE vacc;                     -- empties the table, DDL (no rollback!)
 
+-- @tag:drop-if-exists
+-- 11g has no DROP TABLE IF EXISTS (only from 23ai): swallow ORA-00942, re-raise everything else
+BEGIN
+  EXECUTE IMMEDIATE 'DROP TABLE person CASCADE CONSTRAINTS PURGE';
+EXCEPTION
+  WHEN OTHERS THEN
+    IF SQLCODE != -942 THEN              -- ORA-00942: table or view does not exist
+      RAISE;
+    END IF;
+END;
+/
+
 -- @tag:comment
 COMMENT ON TABLE  vacc_type              IS 'Oltások típusai';
 COMMENT ON COLUMN vacc_type.vacc_type_id IS 'Oltás típuskódja';
